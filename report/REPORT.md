@@ -11,14 +11,14 @@ Repository: https://github.com/TashkeelPasha/pdc
 ## Abstract
 
 We implement the FFT from scratch in C — sequential, OpenMP, and a hybrid MPI + OpenMP
-four-step algorithm — and measure it on real Urdu speech at two scales. **(1) One giant
-transform:** 2^24–2^26 points (17.5–70 min of audio) reaches 3.2× on a 10-core laptop,
-limited by memory bandwidth and the transpose, and the hybrid's 4 GiB working set at 2^26
-exposes the distributed-memory wall. **(2) The production workload — a speech-training
-corpus:** a batched spectrogram engine (MPI master-worker over files, OpenMP over frames)
-processes **300.7 hours of audio — 240,555 files — in 11.1 minutes** (1,623× realtime;
-about 64 minutes on one core), with the corpus multiplied by speed perturbation exactly as
-ASR training pipelines do. Every version is verified against NumPy to ~1e-15.
+four-step algorithm — and apply it to a speech-training workload at production scale: a
+batched spectrogram engine (MPI master-worker over files, OpenMP over frames) featurizes
+**300.7 hours of real Urdu audio — 240,555 files — in 11.1 minutes** (1,623× realtime),
+against about 64 minutes on one core. The corpus is multiplied the way ASR training
+pipelines do it, by 0.9×/1.1× speed perturbation. A companion kernel study times single
+large transforms (2^24–2^26 points) on the same laptop: 3.2× at best, limited by memory
+bandwidth and the transpose, with the hybrid's 4 GiB working set at 2^26 exposing the
+distributed-memory wall. Every version is verified against NumPy to ~1e-15.
 
 ---
 
@@ -28,23 +28,27 @@ The Fast Fourier Transform converts a signal into its frequency content in O(N l
 operations and is the computational core of speech processing: every speech-recognition
 front end (e.g. Whisper's log-mel spectrogram) and most audio codecs are built on it.
 We implement the FFT from scratch in C and parallelize it two ways — OpenMP within a
-machine and MPI across machines — on signals large enough that the sequential version
-is noticeably slow: 2^24 to 2^26 complex points, i.e. **17.5 to 70 minutes of real
-Urdu speech at 16 kHz**. At 2^24 points an optimized single-threaded library FFT
-(NumPy) already takes ~1 s and our sequential C implementation 2–6 s depending on the
-machine, so the problem size qualifies as large, and at 2^28 the working set of the
-distributed algorithm (4 GiB of data plus equal-sized communication buffers) exceeds a
-single 8 GB laptop — distribution becomes necessary, not just faster.
+machine and MPI across machines — on a workload large enough that the sequential version
+is noticeably slow: **a 300.7-hour corpus of real Urdu speech (240,555 files, 1.08 million
+seconds of 16 kHz audio)**, which takes about 64 minutes on one core and 11.1 minutes with
+our hybrid code (§5.7b). This is the job that prepares training data for speech models.
+
+A companion kernel study isolates the parallel FFT itself on single transforms of 2^24 to
+2^26 complex points (17.5 to 70 minutes of audio each). These cannot be scaled to 300
+hours: one transform over 300.7 hours is about 1.7×10^10 samples, i.e. ~277 GB of complex
+data. At 2^24 points an optimized single-threaded library FFT (NumPy) already takes ~1 s
+and our sequential C implementation 2–6 s depending on the machine, and at 2^28 the
+working set of the distributed algorithm (4 GiB of data plus equal-sized communication
+buffers) exceeds a single 8 GB laptop — distribution becomes necessary, not just faster.
 
 A deliberate secondary question: our data is phone-style speech, so **does parallelism
 help a real-time voice pipeline?** Real pipelines transform one 512-point frame
 (20–32 ms) at a time. We measure the crossover size below which parallelism hurts.
 
-**Scale of the production workload.** One giant FFT cannot be scaled indefinitely on a
-single machine (§5.3b measures that wall), but the *corpus* axis can: speech-training
-pipelines featurize hundreds to thousands of hours. We therefore also run the engine on a
-**300.7-hour corpus (240,555 files)** — a job that takes about 64 minutes on one core and
-**11.1 minutes** with our hybrid code (§5.7b).
+**Why two experiments.** A single transform cannot be scaled indefinitely on one machine
+(§5.3b measures that wall), but the *corpus* axis can. So the headline workload is the
+300-hour batch job (§5.7b), and the single-transform study (§5.2–5.6) isolates how the
+kernel itself behaves under OpenMP and MPI.
 
 ## 2. Data
 
@@ -313,15 +317,15 @@ last cannot fit one laptop, making the distributed version necessary, not option
 
 ## 7. Conclusions
 
-1. From-scratch radix-2 + four-step FFT verified to numpy precision on two OSes.
-2. Parallelism pays on large signals (hours of speech, corpus processing) and costs
-   on voice-frame sizes — quantified by the crossover experiment.
-   **At production scale the payoff is concrete: 300.7 hours of Urdu audio
-   (240,555 files) are featurized in 11.1 minutes instead of ~64 — the same job that
-   prepares data for ASR training — and the checksum is identical across schedules.**
-3. The FFT is bandwidth-bound: thread speedup saturates near the memory wall, and the
-   distributed version's ceiling is the transpose's network cost.
-4. Honest negative results (Colab's 2 vCPUs, OpenMP-1T overhead, Wi-Fi transpose cost)
+1. **At production scale the payoff is concrete: 300.7 hours of Urdu audio (240,555
+   files) are featurized in 11.1 minutes instead of ~64** — the job that prepares data
+   for ASR training — with an identical checksum across parallel schedules.
+2. From-scratch radix-2 + four-step FFT verified to NumPy precision on two OSes.
+3. Parallelism pays on large workloads (corpus processing) and costs on voice-frame
+   sizes — quantified by the crossover experiment.
+4. A single large FFT is bandwidth-bound: thread speedup saturates near the memory wall,
+   and the distributed version's ceiling is the transpose's network cost.
+5. Honest negative results (Colab's 2 vCPUs, OpenMP-1T overhead, Wi-Fi transpose cost)
    are measurements, not failures — they map exactly where each parallel model is the
    right tool.
 

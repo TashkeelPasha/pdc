@@ -107,6 +107,20 @@ while i < len(lines):
         story.append(ListFlowable(items, bulletType="bullet", start="•", leftIndent=12, bulletFontName="Calibri"))
         story.append(Spacer(1, 4))
         continue
+    elif re.match(r"^\d+\. ", ln):
+        items = []
+        while i < len(lines) and re.match(r"^\d+\. ", lines[i]):
+            buf = re.sub(r"^\d+\. ", "", lines[i])
+            while (i + 1 < len(lines) and lines[i + 1].startswith("   ") and lines[i + 1].strip()
+                   and not re.match(r"^\d+\. ", lines[i + 1])):
+                i += 1
+                buf += " " + lines[i].strip()
+            items.append(ListItem(Paragraph(inline(buf), S["body"]), leftIndent=14))
+            i += 1
+        story.append(ListFlowable(items, bulletType="1", bulletFormat="%s.", leftIndent=14,
+                                  bulletFontName="Calibri-Bold"))
+        story.append(Spacer(1, 4))
+        continue
     elif ln.strip() in ("---", "***"):
         pass
     elif ln.strip():
