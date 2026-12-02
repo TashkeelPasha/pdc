@@ -16,11 +16,20 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+import sys
+
 ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "results"
 
+# Default: the laptop runs on the real Urdu signal. Other CSVs in results/ (Colab's
+# 2 vCPUs, the synthetic-signal archive, the crossover study, the spectrogram engine)
+# have different machines/formats and must not be merged into these curves.
+# Pass explicit file names to plot something else: python bench/plot_results.py a.csv b.csv
+names = sys.argv[1:] or ["omp_laptop.csv", "mpi_laptop.csv"]
+files = [RES / n for n in names]
+
 rows = []
-for f in RES.glob("*.csv"):
+for f in files:
     for line in f.read_text().splitlines():
         if line.startswith("RESULT,"):
             q = line.split(",")

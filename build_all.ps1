@@ -25,7 +25,7 @@ gcc -O3 -std=c11 -Wall -fopenmp "$PSScriptRoot\src\spectrogram_engine.c" -I "$Mp
 if ($LASTEXITCODE -ne 0) { $ok = $false }
 
 if ($ok) {
-    Write-Output "Built build\fft_seq.exe, build\fft_omp.exe, build\fft_hybrid.exe"
+    Write-Output "Built build\fft_seq.exe, fft_omp.exe, fft_hybrid.exe, spectrogram_engine.exe"
     Write-Output "Verify:  python tools\check_fft.py 16"
     Write-Output "Run:     mpiexec -n 4 .\build\fft_hybrid.exe 24"
 } else {

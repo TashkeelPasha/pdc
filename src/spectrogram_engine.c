@@ -162,7 +162,7 @@ int main(int argc, char **argv) {
 
     if (!rank) {
         double audio_s = samp_all / 16000.0;
-        printf("spectrograms: %d files, %.1f min of audio, %d procs x %d threads: %.2f s wall = %.1fx realtime (checksum %.3e)\n",
+        printf("spectrograms: %d files, %.1f min of audio, %d procs x %d threads: %.2f s wall = %.1fx realtime (checksum %.12e)\n",
                files_all, audio_s / 60.0, P, threads, wall, audio_s / wall, chk_all);
         printf("RESULT,spec,%d,%d,%d,%.6f,%.1f\n", files_all, P, threads, wall, audio_s);
     }

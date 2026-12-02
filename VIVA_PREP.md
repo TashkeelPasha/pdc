@@ -60,14 +60,16 @@ S(p) = T_seq / T_p ; E(p) = S(p)/p. We plot both against workers = procs × thre
 best-of-3 repetitions.
 
 **Q: What limited OpenMP speedup on the laptop?**
-Memory bandwidth: an FFT does little arithmetic per byte (log N passes over 256 MiB),
-so 16 threads saturate DRAM long before 16× compute. Also 10 physical cores — the
-extra 6 are SMT siblings.
+Our inference: memory bandwidth. An FFT does little arithmetic per byte (log N passes
+over 256 MiB), and the cache-friendlier hybrid reaches a higher ceiling (3.21x vs 2.53x).
+Say plainly that we did not read hardware counters to confirm it. Also 10 physical cores
+— the extra 6 are SMT siblings.
 
 **Q: What did the communication share show?**
-~17–20% of hybrid runtime at 2^24 even on ONE machine (memory pack/unpack + local
-exchange). Over Wi-Fi/LAN it grows to dominate — the compute/communication ratio
-N log N : N means bigger N amortizes communication better (weak scaling argument).
+23% of hybrid runtime with 1 process, rising to 46% with 8 processes at 2^24, all on ONE
+machine (pack/unpack + shared-memory exchange). We did NOT run across machines, so say
+that network scaling is predicted from the model (bytes on the wire / bandwidth), not
+measured. The compute/communication ratio N log N : N suggests bigger N amortizes it.
 
 **Q: Why does Colab show no speedup?**
 Free Colab allocates 2 vCPUs. Honest finding, kept in the report: parallel speedup
@@ -75,8 +77,10 @@ needs real cores; Colab is our Linux build/correctness/data environment.
 
 **Q: The crossover graph — what's the point?**
 At 512 points (one 20–32 ms voice frame) 16 threads are far SLOWER than one thread
-(overhead ≫ work: a 512-pt FFT is ~µs, an OpenMP region ~2 µs, an MPI message 1–30 µs).
-Parallelism pays only above ~10^5–10^6 points. Real-time speech systems therefore
+(overhead ≫ work). Measured: 21 µs sequential vs 1,560 µs with 16 threads, about 170 µs
+per stage's parallel region over 9 stages; published figures for a warm OpenMP runtime
+are ~2 µs, so much of ours is probably thread wake-up (not isolated). Break-even is
+between 2^15 and 2^17 (~10^5 points). Real-time speech systems therefore
 parallelize ACROSS calls/frames (throughput), not inside one small FFT (latency).
 
 **Q: How do you know the answers are right?**
@@ -87,9 +91,12 @@ max relative error ~1e-15 (double-precision rounding), on Windows and Linux, P=2
 
 **Q: What data, and is it legal?**
 Real Urdu speech: YODAS `ur000` (22.4 h, CC-BY-3.0, built from Creative-Commons YouTube
-videos — we keep the video IDs for attribution) and Mozilla Common Voice Urdu (CC0).
+videos — we keep the video IDs for attribution). We used shard 0 (2,291 clips, 2.8 h);
+Mozilla Common Voice Urdu (CC0) was identified but not used in any reported run.
 `tools/prepare_signal.py` decodes to mono 16 kHz, concatenates, normalizes, writes
-complex doubles. 2^24 = 17.5 min, 2^26 = 70 min, 2^28 = 4.7 h.
+complex doubles. 2^24 = 17.5 min, 2^26 = 70 min; 2^28 (4.7 h) was NOT run.
+The 300-hour corpus = the 8.6 h of distinct clips (speed-perturbed 0.9x/1.1x) repeated
+35 times, so passes after the first come from the OS file cache.
 
 **Q: Why N1 = N2 = √N?**
 Balances the two FFT passes and makes both transposes move the same data; any split

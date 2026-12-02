@@ -18,7 +18,8 @@ against about 64 minutes on one core. The corpus is multiplied the way ASR train
 pipelines do it, by 0.9×/1.1× speed perturbation. A companion kernel study times single
 large transforms (2^24–2^26 points) on the same laptop: 3.2× at best, limited by memory
 bandwidth and the transpose, with the hybrid's 4 GiB working set at 2^26 exposing the
-distributed-memory wall. Every version is verified against NumPy to ~1e-15.
+distributed-memory wall. The three FFT versions match NumPy to ~1e-15 and the spectrogram
+engine to ~1e-13. All MPI results are single-node; no multi-machine run was performed.
 
 ---
 
@@ -56,19 +57,25 @@ Real Urdu speech, openly licensed:
 
 | Source | License | Used for |
 |---|---|---|
-| YODAS `ur000` (espnet/yodas, Hugging Face) — 22.4 h mined from Creative-Commons YouTube videos | CC-BY-3.0 (clip IDs retained for attribution) | main signal |
-| Mozilla Common Voice Urdu | CC0 | extension to 2^28 |
+| YODAS `ur000` (espnet/yodas, Hugging Face), shard 0: 2,291 clips = 2.8 h of the subset's 22.4 h, mined from Creative-Commons YouTube videos | CC-BY-3.0 (clip IDs retained for attribution) | every laptop run |
+| YODAS `ur000`, shards 0–1 | CC-BY-3.0 | the Colab runs (132 clips in the 2^24 signal) |
+
+Mozilla Common Voice Urdu (CC0) was identified as a second source but is not used in any
+reported run.
 
 `tools/prepare_signal.py` decodes each clip to mono 16 kHz, concatenates, peak-normalizes,
-and writes N complex doubles. The 2^24 signal used throughout was built from 132 YODAS
-clips (256 MiB on disk). Audio is never committed to the repository.
+and writes N complex doubles. The laptop's 2^24 signal was built from 121 clips of shard 0
+(256 MiB on disk) and its 2^26 signal from 850 clips (1 GiB). Audio is never committed to
+the repository.
 
 **Corpus scaling to 300 hours.** The single-shard YODAS download holds 2,291 clips
 (2.8 h). `tools/augment_corpus.py` applies 3-way speed perturbation (0.9×, 1.0×, 1.1× —
 the standard Kaldi/ASR-training recipe), producing 6,873 distinct clips (8.6 h); the work
 list then repeats this set 35×, giving **240,555 files = 300.7 hours** for the batched
 engine (§5.7b). Speed perturbation yields genuinely new audio; the 35× repetition adds
-volume on top, so the engine's disk-read and compute load matches a corpus of that size.
+volume on top. Because the same 8.6 hours are re-read 35 times, passes after the first are
+served from the operating system's file cache, so this workload measures decoding and
+compute throughput rather than cold-disk reads.
 
 ## 3. Implementations
 
@@ -100,7 +107,10 @@ X[k1 + N1·k2] = C[k1][k2]; the checker accounts for this reordering.
 
 **Correctness.** `tools/check_fft.py` compares every version against `numpy.fft.fft`
 on random complex input: max relative error ≈ 1e-15 (double-precision rounding) on
-Windows (mingw gcc + MS-MPI) and Linux (gcc 13 + Open MPI), at P = 2 and P = 4.
+Windows (mingw gcc + MS-MPI) and Linux (gcc 13 + Open MPI), at P = 2 and P = 4. The
+spectrogram engine (§5.7) is checked by `tools/validate_engine.py`: on 8 clips spread
+across the corpus, its clip-level checksum (the sum of the log-power over every frame and
+bin) matches an independent NumPy implementation to a relative error below 4×10^-13.
 
 ## 4. Experimental setup
 
@@ -108,16 +118,20 @@ Windows (mingw gcc + MS-MPI) and Linux (gcc 13 + Open MPI), at P = 2 and P = 4.
 |---|---|---|
 | Laptop | i7-13620H, 10 cores / 16 threads, 7.7 GB RAM, Windows 11 | OpenMP + single-node hybrid scaling |
 | Google Colab (free) | 2 vCPUs, 12 GB RAM, Ubuntu 24.04 | Linux build, data prep, correctness, 2-vCPU control run |
-| 2–3 laptops over LAN (MS-MPI) | group machines, Wi-Fi | multi-node hybrid (`bench/run_mpi_lan.md`) |
+| Multi-machine MPI | not run | runbook in `bench/run_mpi_lan.md`; every MPI result here is single-node |
 
-Method: best of 3 repetitions (5 for the crossover), timing only the transform
-(I/O excluded); `RESULT` lines collected into `results/*.csv`;
-`bench/plot_results.py` produces every graph from the raw CSVs.
+Method: best of 3 repetitions for the FFT matrices (5 for the crossover, 2 for the 2^26
+runs), timing only the transform (I/O excluded). The spectrogram engine's wall time
+includes reading and decoding the WAV files, and each engine configuration was run once
+(the 300-hour jobs take 11–13 minutes each). `RESULT` lines are collected into
+`results/*.csv`; `bench/plot_results.py` and `bench/plot_engine.py` produce the graphs
+from the raw CSVs.
 
 ## 5. Results
 
-> Graphs: `results/time_24.png`, `results/speedup_24.png`, `results/efficiency_24.png`,
-> `results/crossover.png`. Raw data: `results/*.csv`.
+> Graphs: `results/time_24.png`, `results/speedup_24.png`, `results/efficiency_24.png`
+> (single transform, 2^24), `results/crossover.png`, `results/engine_scaling.png`
+> (spectrogram engine). Raw data: `results/*.csv`.
 
 ### 5.1 Sequential baseline
 
@@ -127,12 +141,14 @@ Method: best of 3 repetitions (5 for the crossover), timing only the transform
 | Laptop (i7-13620H) | 2^26 (70 min Urdu speech) | 8.29 s |
 | Colab free VM | 2^24 | 4.95 s |
 
-All laptop numbers below use the real Urdu signal. A full matrix was also run on a
-synthetic signal (archived in `results/*_synthetic.csv`): every cell matches within
-run-to-run noise, demonstrating that FFT runtime is input-independent.
+The laptop numbers below use the real Urdu signal, except the crossover study (§5.6),
+which uses a synthetic two-tone signal. The full 2^24 matrix was also run on a synthetic
+signal (archived in `results/*_synthetic.csv`). The two runs agree to a median of 1.5%
+per cell (15 of 17 cells within 5%, the largest gap 7.8%), as expected for an FFT, whose
+work does not depend on the data.
 
 (NumPy's optimized library FFT takes ~1.0 s on the same laptop — a useful sanity bound:
-our from-scratch kernel is within 2× of a tuned library.)
+our from-scratch kernel is about 2× slower than a tuned library, 2.02 s against 0.99 s.)
 
 ### 5.2 OpenMP scaling (laptop, 2^24)
 
@@ -152,11 +168,13 @@ At 2^26 the same 16-thread configuration reaches 2.98 s vs 8.29 s sequential =
 per-stage parallel-region overhead.
 
 Two effects dominate. First, **parallelization overhead is real and measured**: with
-one thread, V2 is slower than V1 (the flattened loop pays an integer div/mod per
-butterfly and a parallel region per stage). Second, speedup saturates well below
-core count because the FFT is **memory-bandwidth-bound**: each stage streams the whole
-256 MiB array with only a handful of flops per element, so threads quickly saturate
-DRAM; beyond the 10 physical cores the SMT siblings add almost nothing.
+one thread, V2 is slower than V1. We attribute this to the integer divide and modulo per
+butterfly in the flattened loop plus one parallel region per stage; we did not profile
+it separately. Second, speedup saturates well below core count. We infer that the FFT is
+**memory-bandwidth-bound**: each stage streams the whole 256 MiB array with only a handful
+of flops per element, and the cache-friendlier hybrid reaches a higher ceiling on the same
+machine. We did not read hardware counters to confirm it. Beyond the 10 physical cores the
+SMT siblings add almost nothing.
 
 ### 5.3 Hybrid four-step (single node, 2^24)
 
@@ -177,8 +195,8 @@ four-step's row FFTs walk contiguous 4096-point rows that fit in L2 cache, where
 late stages stride across the whole 256 MiB array. (2) **Balanced procs × threads wins**
 — 4×4 beats both 8×1 (more ranks = more transpose traffic) and 1×16 (one rank's
 transpose is pure serial memcpy, pushing comm share to 64%). (3) **Communication share
-grows with parallelism** (25% → 45%), the fundamental scaling limit that the
-multi-machine run exposes at network speeds.
+grows with parallelism** (23% → 46%), the fundamental scaling limit, which a
+multi-machine run would expose further at network speeds.
 
 The hybrid's printed communication share isolates the transposes. Even on one machine
 (ranks communicating through shared memory) the two transposes cost a significant
@@ -191,10 +209,11 @@ four-step with P = 1 is also our "row-parallel" OpenMP variant, contrasting with
 At 2^26 OpenMP still works (working set 1 GiB), but the hybrid needs **4 GiB** of
 buffers (data + transposed view + send + recv) on a laptop with 7.7 GB of RAM and
 ~1.7 GB free: the 4×4 run took 10.7 s — slower than sequential — with 81–90% of the
-time in the exchange phase, because Windows was **paging the buffers to disk** during
-the transposes. This is the distributed-memory argument made concrete: beyond this
-size the four-step FFT needs more *machines*, not more threads — at 2^28 (4 GiB of
-raw data, 16 GiB of buffers) no single laptop in the group could even allocate it.
+time in the exchange phase. We believe Windows was **paging the buffers to disk** during
+the transposes, since the working set exceeded free memory; we did not instrument paging
+directly. This is the distributed-memory argument made concrete: beyond this size the
+four-step FFT needs more *machines*, not more threads. At 2^28 (4 GiB of raw data, 16 GiB
+of buffers) no 8 GB machine could hold it; we did not run that size.
 
 ### 5.4 Control run: Colab's 2 vCPUs
 
@@ -203,14 +222,15 @@ OpenMP-2T 6.67 s; hybrid n=2 5.20 s, n=4 5.26 s — best of 2). This is kept
 deliberately: parallel speedup requires physical cores, and oversubscribed vCPUs
 measure scheduling, not scaling.
 
-### 5.5 Multi-machine run
+### 5.5 Multi-machine run (not performed)
 
-<!-- RESULTS:LAN (fill after the group LAN session; see bench/run_mpi_lan.md) -->
-
-Expectation set by the model in §6: over Wi-Fi the transpose ships ~2·N·16·(P−1)/P
-bytes per FFT at ~10–30 MB/s, so communication dominates at 2^24 and the run may be
-slower than one machine — the compute/communication ratio (N log N : N) improves with
-larger N, which is the weak-scaling argument for 2^26/2^28.
+Every MPI result in this report is single-node: the ranks share one machine's memory, so
+the transposes cost memory traffic, not network time. A multi-machine run over a LAN was
+planned (`bench/run_mpi_lan.md` is the runbook) but not carried out, so we make no
+measured claim about network scaling. The model of §6 predicts what it would show: each
+FFT ships about 2·N·16·(P−1)/P bytes across the network, so over Wi-Fi communication
+would dominate at 2^24, while the compute-to-communication ratio (N log N : N) improves
+with larger N. This is a prediction, not a result.
 
 ### 5.6 Crossover: why real-time speech doesn't parallelize one frame
 
@@ -226,14 +246,16 @@ larger N, which is the weak-scaling argument for 2^26/2^28.
 | 23 | 8.7 min | 889 ms | 374 ms | 2.37× |
 | 24 | 17.5 min | 1.92 s | 0.74 s | 2.59× |
 
-Break-even sits between 2^15 and 2^17 (~10^5 points), matching FFTW's published
-guidance that threads need "at least a few thousand data points" per thread. Peak
-speedup lands at 2^19–2^21, where the working set still fits in cache; beyond it the
-memory wall claws speedup back down.
+Break-even sits between 2^15 and 2^17 (~10^5 points), higher than FFTW's published rule
+of thumb that threads need "at least a few thousand data points". Peak speedup lands at
+2^19–2^21, where the working set is still largely cache-resident (2^19 points is 8 MB);
+beyond it the memory wall claws speedup back down.
 
 At 512 points — one 20–32 ms voice frame — 16 threads are drastically slower than one:
-the FFT itself takes microseconds while every OpenMP region costs ~2 µs (and an MPI
-message 1–30 µs). Parallelism only pays above ~10^5–10^6 points. Production speech
+the sequential FFT takes 21 µs while the 16-thread run takes 1,560 µs, about 170 µs per
+stage's parallel region over 9 stages. Published figures for a warm OpenMP runtime are
+around 2 µs per region, so most of our overhead is probably thread wake-up after idle,
+which we did not isolate. Parallelism only pays above ~10^5 points. Production speech
 systems therefore parallelize **across** frames, calls and files (throughput), never
 inside one small FFT (latency). Our batched-corpus framing (one rank per audio file,
 threads across frames) is the industrially realistic use of this project's code.
@@ -244,9 +266,14 @@ threads across frames) is the industrially realistic use of this project's code.
 (25 ms Hann window, 10 ms hop, 512-point FFT) over 2,291 real Urdu clips = 170.7 min of
 audio. Rank 0 dispatches files dynamically over MPI (clips vary in length, so dynamic
 beats static splitting); OpenMP parallelizes the independent frames inside each clip.
-Output log-power spectra are checksummed in memory — the checksum is identical across
-all configurations (−1.630e9), so every parallel schedule computes the same numbers.
-Validated frame-for-frame against a NumPy reference on sample clips.
+Output log-power spectra are checksummed in memory rather than written to disk (writing
+240,000 outputs would benchmark the disk, not the code). The checksum agrees across all
+four configurations to 13 digits (−1.630000244199e9), so every parallel schedule computes
+the same result, and `tools/validate_engine.py` matches it to an independent NumPy
+implementation to a relative error below 4×10^-13 on 8 clips spread across the corpus.
+Wall times include reading and decoding the WAV files. Each configuration ran once.
+The four panels of `results/engine_scaling.png` plot these results (time, speedup,
+efficiency) next to the 300-hour job of §5.7b.
 
 | Procs × threads | Wall time | Speedup | Throughput |
 |---|---|---|---|
@@ -259,9 +286,9 @@ The contrast with §5.2–5.3 is the project's central lesson: the SAME kernel o
 machine reaches 8.1× on batched independent transforms but only 3.2× inside one large
 transform — coarse-grained parallelism has no transposes to pay for and cache-sized
 working sets per frame. One core of this laptop sustains ~280 streams in realtime;
-16 workers prepare an hour of training features in ~1.6 s, i.e. a 1,000-hour ASR
-training corpus in under half an hour on one laptop, with MPI extending the same
-dispatcher across machines.
+in the short burst, 16 workers prepared an hour of audio in ~1.6 s; at the sustained
+rate of §5.7b a 1,000-hour corpus would take about 37 minutes on this laptop. The same
+dispatcher would extend across machines with MPI, though we did not test that.
 
 ### 5.7b The hero run: 300 hours of audio
 
@@ -280,12 +307,14 @@ work list repeats it 35× — **240,555 files = 300.7 hours (1.08 million second
 The 1-core baseline is extrapolated from the per-core rate *measured* in §5.7 — valid
 because the 240,555 files are independent, so sequential time scales linearly with
 corpus size; the fully measured sequential-vs-parallel comparison is §5.7's table. The
-checksum (−1.765e11) is identical across both hybrid configs. Two things only a long
-run reveals: sustained throughput drops from the 4.5-second burst's 2,265× to 1,623×
-realtime (eleven minutes of all-core load engages the laptop's thermal limits, which a
-short benchmark never meets), and 8×2 beats 4×4 at this scale because the master rank
-dispatches but does not compute — 8×2 fields 7 working ranks (14 threads) against
-4×4's 3 ranks (12 threads).
+checksum (−1.765e11, four digits printed in that run) agrees across both hybrid configs.
+Two observations from the long run. Sustained throughput drops from the 4.5-second
+burst's 2,265× to 1,623× realtime. We suspect the laptop's thermal or power limits under
+eleven minutes of all-core load, which a short benchmark never meets, but we did not log
+clock speeds or temperatures. And 8×2 beats 4×4 here, which is consistent with the master
+rank dispatching but not computing: 8×2 fields 7 working ranks (14 threads) against
+4×4's 3 ranks (12 threads), a 1.17× difference in compute threads against a measured
+1.21× difference in time.
 
 ### 5.8 Bonus row: a GPU library on the same signal
 
@@ -299,10 +328,10 @@ separated by transposes — is the same structure cuFFTMp uses across multiple G
 ## 6. Analysis
 
 **Speedup / efficiency / Amdahl.** S(p) = T_seq/T_p, E(p) = S(p)/p, plotted in
-`results/`. From the measured OpenMP curve, the speedup ceiling of ~2.5× implies an
-effective serial-equivalent fraction of ~0.37 by Amdahl's 1/((1−f)+f/p) as p→∞ —
-but the hybrid's 3.21× on the same machine proves most of that "serial fraction" is
-really memory-bandwidth contention and cache-unfriendly strides, not inherently serial
+`results/`. From the measured OpenMP curve, a speedup ceiling of ~2.5× corresponds to an
+effective serial fraction of ~0.4 in Amdahl's S = 1/((1−f)+f/p) as p→∞ (1/2.5). But the
+hybrid reaches 3.21× on the same machine, which suggests much of that "serial fraction"
+is memory-bandwidth contention and cache-unfriendly strides rather than inherently serial
 code: changing the access pattern (row FFTs) raised the ceiling without changing the
 arithmetic.
 
@@ -319,15 +348,16 @@ last cannot fit one laptop, making the distributed version necessary, not option
 
 1. **At production scale the payoff is concrete: 300.7 hours of Urdu audio (240,555
    files) are featurized in 11.1 minutes instead of ~64** — the job that prepares data
-   for ASR training — with an identical checksum across parallel schedules.
+   for ASR training — with matching checksums across parallel schedules.
 2. From-scratch radix-2 + four-step FFT verified to NumPy precision on two OSes.
 3. Parallelism pays on large workloads (corpus processing) and costs on voice-frame
    sizes — quantified by the crossover experiment.
 4. A single large FFT is bandwidth-bound: thread speedup saturates near the memory wall,
    and the distributed version's ceiling is the transpose's network cost.
-5. Honest negative results (Colab's 2 vCPUs, OpenMP-1T overhead, Wi-Fi transpose cost)
-   are measurements, not failures — they map exactly where each parallel model is the
-   right tool.
+5. Honest negative results (Colab's 2 vCPUs, OpenMP-1T overhead, the 2^26 memory wall)
+   are measurements, not failures — they map where each parallel model is the right
+   tool. The main limitation is that no multi-machine MPI run was performed, so network
+   scaling is predicted (§5.5), not measured.
 
 ## 8. Work split
 
@@ -343,8 +373,9 @@ last cannot fit one laptop, making the distributed version necessary, not option
   Fourier Series," Math. Comp., 1965.
 - D. H. Bailey, "FFTs in External or Hierarchical Memory," J. Supercomputing, 1990
   (the four-step algorithm).
-- MPI 4.0 Standard — MPI_Alltoall, MPI-IO. OpenMP 5.2 Specification.
+- MPI Standard (MPI_Alltoall, MPI-IO) as implemented by MS-MPI and Open MPI; OpenMP API
+  specification as implemented by GCC.
 - YODAS: Li et al., "YODAS: Youtube-Oriented Dataset for Audio and Speech," ASRU 2023;
-  dataset espnet/yodas (CC-BY-3.0). Mozilla Common Voice (CC0).
+  dataset espnet/yodas (CC-BY-3.0).
 - FFTW documentation (threading thresholds), used for comparison discussion only; all
   project FFT code is our own.

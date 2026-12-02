@@ -5,6 +5,8 @@ results/*.png
 !results/speedup_24.png
 !results/efficiency_24.png
 !results/crossover.png
+!results/engine_scaling.png
+filelist*.txt
 __pycache__/
 *.exe
 *.bin

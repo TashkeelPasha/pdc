@@ -67,7 +67,14 @@ def graphs_block():
     rows = [imgs[i:i + 2] for i in range(0, len(imgs), 2)]
     t = Table(rows)
     t.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("TOPPADDING", (0, 0), (-1, -1), 2)]))
-    return [t, Spacer(1, 6)]
+    out = [t, Spacer(1, 6)]
+    eng = ROOT / "results" / "engine_scaling.png"          # wide four-panel figure: full width
+    if eng.exists():
+        from PIL import Image as PILImage
+        w, h = PILImage.open(eng).size
+        width = A4[0] - 36 * mm
+        out += [Image(str(eng), width=width, height=width * h / w), Spacer(1, 6)]
+    return out
 
 story, lines, i = [], MD.splitlines(), 0
 title_done = False
@@ -93,7 +100,13 @@ while i < len(lines):
         story += md_table(rows)
         continue
     elif ln.startswith("> Graphs"):
+        cap = []
+        while i < len(lines) and lines[i].startswith(">"):    # caption spans several lines
+            cap.append(lines[i].lstrip("> ").strip())
+            i += 1
         story += graphs_block()
+        story.append(Paragraph(inline(" ".join(cap)), S["quote"]))
+        continue
     elif ln.startswith(">"):
         story.append(Paragraph(inline(ln.lstrip("> ")), S["quote"]))
     elif ln.startswith(("- ", "* ")):
