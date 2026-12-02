@@ -62,7 +62,7 @@ bars = [("1 core\n(extrapolated)", t1, True)] + [
 for i, (name, minutes, est) in enumerate(bars):
     ax[3].bar(name, minutes, color="tab:gray" if est else color, hatch="//" if est else None)
     ax[3].text(i, minutes + 1, f"{minutes:.1f} min", ha="center", fontsize=8)
-ax[3].set_title(f"{big[0]['audio'] / 3600:.0f}-hour corpus ({big[0]['files']:,} files)")
+ax[3].set_title(f"{big[0]['audio'] / 3600:.1f}-hour corpus ({big[0]['files']:,} files)")
 ax[3].set_ylabel("minutes")
 ax[3].set_ylim(0, t1 * 1.18)
 
